@@ -2,11 +2,11 @@ name: Build BakaSU cas + SUSFS + NoMount (CloverProject base)
 
 # 成功基线：build-clover-susfs.yml（run 44875025276 / 44867588031 = success）
 # 升级内容：
-#   1) SUSFS v2.3.0 -> v2.4.0：从 NablaSphere/spes-kernel 的
-#      bakasu...bakasu-susfs-nmnt 分支差异生成 4.19 补丁（排除 nomount 与
-#      kernelsu，BakaSU 自身提供 v4.2.0-rc3 侧改动）
+#   1) SUSFS v2.3.0 -> v2.4.0：先打已验证的 v2.3 基线补丁提供 hook 点，
+#      再用 NablaSphere/spes-kernel@bakasu-susfs-nmnt 的 v2.4 三个核心文件覆盖
+#      （整份 spes 差异在 fs/open.c / fs/stat.c / kernel/reboot.c 有 hunk 冲突）
 #   2) BakaSU 从滚动 main 改为固定 tag v4.2.0-rc3
-#   3) 移除旧的 patch_susfs_hooks.py（v2.4 差异里已含全部 kernel hook 注入）
+#   3) 保留 patch_susfs_hooks.py 注入 8 处 ksu_handle_* 调用点
 #   4) 集成 NoMount v2.3.1：fs/nomount 四文件 + Kconfig/Makefile 接线 +
 #      CONFIG_NOMOUNT/KEYS 显式打开 + nomount.o 校验
 #   5) AK3 kernel.string / ZIP 名 / Release notes 标注 SUSFS 2.4.0 + NoMount
@@ -108,34 +108,37 @@ jobs:
         echo "[*] HEAD: $(git log -1 --format='%h %ad %s' --date=short)"
         echo "[*] cip=$(cat localversion-cip) st=$(cat localversion-st)"
 
-    - name: Apply SUSFS v2.4.0 (4.19 backport from spes-kernel)
+    - name: Apply SUSFS v2.3.0 baseline (proven clean on this tree)
       run: |
-        set -euo pipefail
-        # NablaSphere/spes-kernel 的 bakasu-susfs-nmnt 分支是 4.19.325-cip137 上
-        # BakaSU v4.2.0-rc3 + SUSFS v2.4.0 + NoMount 的已验证组合。
-        # 这里用 bakasu -> bakasu-susfs-nmnt 的差异作为 SUSFS 2.4 内核侧补丁；
-        # 排除 fs/nomount（我们自己接 v2.3.1）和 drivers/kernelsu（BakaSU tag 自带）。
-        git clone --filter=blob:none --no-checkout https://github.com/NablaSphere/spes-kernel.git /tmp/spes
-        git -C /tmp/spes fetch --depth 1 origin \
-          bakasu:refs/heads/bakasu \
-          bakasu-susfs-nmnt:refs/heads/bakasu-susfs-nmnt
-        git -C /tmp/spes diff --no-ext-diff bakasu bakasu-susfs-nmnt -- \
-          fs include kernel security block mm \
-          ':(exclude)fs/nomount' > /tmp/susfs240.patch
-        echo "[*] susfs 2.4 patch lines: $(wc -l < /tmp/susfs240.patch)"
         cd ksrc
-        patch -p1 --forward -F3 < /tmp/susfs240.patch | tail -40
+        # 先用已验证能在 cas 4.19 树上干净落下的 v2.3.0 基线补丁提供 hook 注入点，
+        # 再在下一步用 v2.4.0 的三个核心文件覆盖，拿到 2.4 的 CMD/API/实现。
+        patch -p1 --forward -F3 < ../ci/susfs_v230.patch | tail -20
         for f in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; do
-          [ -s "$f" ] || { echo "::error::SUSFS 2.4 文件缺失 $f"; exit 1; }
+          [ -s "$f" ] || { echo "::error::SUSFS 基线文件缺失 $f"; exit 1; }
         done
-        grep -m1 'SUSFS_VERSION' include/linux/susfs.h
-        grep -q 'CMD_SUSFS_SET_PRIORITY_UID_FILTER' include/linux/susfs_def.h || {
-          echo "::error::SUSFS 2.4 补丁缺少 CMD_SUSFS_SET_PRIORITY_UID_FILTER"; exit 1; }
         if find . -name '*.rej' | grep -q .; then
-          echo "::error::SUSFS 2.4 补丁有 rej 块"
+          echo "::error::SUSFS 基线补丁有 rej 块"
           find . -name '*.rej' -exec cat {} \;
           exit 1
         fi
+
+    - name: Overlay SUSFS v2.4.0 kernel files
+      run: |
+        set -euo pipefail
+        # NablaSphere/spes-kernel 的 bakasu-susfs-nmnt 是 4.19.325-cip137 上
+        # BakaSU v4.2.0-rc3 + SUSFS v2.4.0 的已验证组合，直接取它的三个核心文件。
+        git clone --depth 1 --branch bakasu-susfs-nmnt \
+          https://github.com/NablaSphere/spes-kernel.git /tmp/susfs240
+        cd ksrc
+        cp -f /tmp/susfs240/fs/susfs.c fs/susfs.c
+        cp -f /tmp/susfs240/include/linux/susfs.h include/linux/susfs.h
+        cp -f /tmp/susfs240/include/linux/susfs_def.h include/linux/susfs_def.h
+        grep -m1 'SUSFS_VERSION' include/linux/susfs.h
+        grep -q 'CMD_SUSFS_SET_PRIORITY_UID_FILTER' include/linux/susfs_def.h || {
+          echo "::error::susfs_def.h 缺少 CMD_SUSFS_SET_PRIORITY_UID_FILTER"; exit 1; }
+        grep -q 'susfs_set_priority_uid_filter' fs/susfs.c || {
+          echo "::error::fs/susfs.c 缺少 susfs_set_priority_uid_filter"; exit 1; }
 
     - name: Integrate NoMount v2.3.1 (VFS path redirection)
       run: |
@@ -200,8 +203,13 @@ jobs:
         git -c user.email=ci@local -c user.name=ci add -A
         git -c user.email=ci@local -c user.name=ci commit -q -m "integrate BakaSU ${{ inputs.bakasu_ref }} + SUSFS v2.4.0 + NoMount" || true
 
-    # SUSFS 2.4 的差异补丁已经包含 fs/namei.c / fs/open.c / fs/exec.c / kernel 等
-    # 全部 kernel 侧 hook 注入，旧的 ci/patch_susfs_hooks.py 不再执行，避免重复打点。
+    - name: Patch BakaSU SUSFS inline hooks
+      run: |
+        # v2.3 基线补丁提供 hook 点；此处按已验证组合注入 8 处 ksu_handle_* 调用。
+        python3 ci/patch_susfs_hooks.py ksrc
+        cd ksrc
+        git -c user.email=ci@local -c user.name=ci add -A
+        git -c user.email=ci@local -c user.name=ci commit -q -m "add BakaSU SUSFS inline hooks" || true
 
     - name: Enable full-range DC dimming
       run: |
