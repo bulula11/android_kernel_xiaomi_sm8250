@@ -9,14 +9,14 @@ name: Build BakaSU cas + SUSFS + NoMount (CloverProject base)
 #   5) AK3 kernel.string / ZIP 名 / Release notes 带上 NoMount
 # SUSFS 补丁、BakaSU inline hook、DC 调光、AK3 打包全部保持原样。
 #
-# branch 默认值仍是已验证成功的 lineage-23.2。要构建 Android 17 树，
-# dispatch 时把 branch 填成 lineage-24.0（Rve27 仓库存在该分支）。
+# branch 默认 lineage-24.0（Android 17 树，Rve27 仓库存在该分支）。
+# 该分支此前没有成功记录；如失败，可把 branch 改成已验证的 lineage-23.2 重试。
 on:
   workflow_dispatch:
     inputs:
       branch:
         description: 'Kernel branch (Rve27/android_kernel_xiaomi_sm8250)'
-        default: 'lineage-23.2'
+        default: 'lineage-24.0'
         required: false
       clang:
         description: 'AOSP clang tag'
