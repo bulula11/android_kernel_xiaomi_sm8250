@@ -1,0 +1,49 @@
+name: Trigger NoMount build (one-shot)
+
+# 一次性：push 触发 → dispatch build-clover-susfs-nomount.yml@bakasu-cas
+# 参数 branch=lineage-24.0（Android 17），然后自删，不会循环。
+on:
+  push:
+    branches:
+      - bakasu-cas
+    paths:
+      - '.github/workflows/trigger-nomount-build.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  dispatch:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Dispatch NoMount build on lineage-24.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh workflow run build-clover-susfs-nomount.yml --ref bakasu-cas \
+            -f branch=lineage-24.0 \
+            -f clang=clang-r574158 \
+            -f nomount_ref=v2.3.1
+          sleep 8
+          echo "--- latest NoMount runs ---"
+          gh run list --workflow build-clover-susfs-nomount.yml --limit 3 \
+            --json databaseId,status,event,headBranch,createdAt
+
+      - name: Self-delete this one-shot workflow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          rm -f .github/workflows/trigger-nomount-build.yml
+          git config user.name 'github-actions[bot]'
+          git config user.email 'github-actions[bot]@users.noreply.github.com'
+          git add -A .github/workflows/trigger-nomount-build.yml
+          git commit -q -m 'Remove one-shot NoMount dispatch workflow' || true
+          git push origin HEAD:bakasu-cas
