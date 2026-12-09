@@ -1,16 +1,19 @@
 name: Build BakaSU cas + SUSFS + NoMount (CloverProject base)
 
 # 成功基线：build-clover-susfs.yml（run 44875025276 / 44867588031 = success）
-# 本次只新增 NoMount v2.3.1：
-#   1) 拉取 maxsteeel/nomount @ v2.3.1 的 kernel/src 四个文件到 fs/nomount
-#   2) fs/Kconfig 的 "File systems" 菜单下插入 source 行，fs/Makefile 尾部追加 obj
-#   3) scripts/config 显式 -e NOMOUNT -e KEYS，并校验 out/.config
-#   4) 编译后校验 out/fs/nomount/nomount.o 非空
-#   5) AK3 kernel.string / ZIP 名 / Release notes 带上 NoMount
-# SUSFS 补丁、BakaSU inline hook、DC 调光、AK3 打包全部保持原样。
+# 升级内容：
+#   1) SUSFS v2.3.0 -> v2.4.0：从 NablaSphere/spes-kernel 的
+#      bakasu...bakasu-susfs-nmnt 分支差异生成 4.19 补丁（排除 nomount 与
+#      kernelsu，BakaSU 自身提供 v4.2.0-rc3 侧改动）
+#   2) BakaSU 从滚动 main 改为固定 tag v4.2.0-rc3
+#   3) 移除旧的 patch_susfs_hooks.py（v2.4 差异里已含全部 kernel hook 注入）
+#   4) 集成 NoMount v2.3.1：fs/nomount 四文件 + Kconfig/Makefile 接线 +
+#      CONFIG_NOMOUNT/KEYS 显式打开 + nomount.o 校验
+#   5) AK3 kernel.string / ZIP 名 / Release notes 标注 SUSFS 2.4.0 + NoMount
 #
 # branch 默认 lineage-23.2（已验证成功的基线分支）。
-# lineage-24.0 首次构建在 Build Image 失败，诊断后已改回该分支。
+# lineage-24.0 首次构建失败：BakaSU 新增 CMD_SUSFS_SET_SUS_PATH_UID_FILTER /
+# CMD_SUSFS_SET_PRIORITY_UID_FILTER，而 SUSFS v2.3.0 没有定义；升级到 v2.4.0 解决。
 on:
   workflow_dispatch:
     inputs:
@@ -25,6 +28,10 @@ on:
       nomount_ref:
         description: 'NoMount ref (maxsteeel/nomount)'
         default: 'v2.3.1'
+        required: false
+      bakasu_ref:
+        description: 'BakaSU tag/commit (Baka-SU/BakaSU)'
+        default: 'v4.2.0-rc3'
         required: false
 
 permissions:
@@ -101,19 +108,31 @@ jobs:
         echo "[*] HEAD: $(git log -1 --format='%h %ad %s' --date=short)"
         echo "[*] cip=$(cat localversion-cip) st=$(cat localversion-st)"
 
-    - name: Apply SUSFS v2.3.0
+    - name: Apply SUSFS v2.4.0 (4.19 backport from spes-kernel)
       run: |
+        set -euo pipefail
+        # NablaSphere/spes-kernel 的 bakasu-susfs-nmnt 分支是 4.19.325-cip137 上
+        # BakaSU v4.2.0-rc3 + SUSFS v2.4.0 + NoMount 的已验证组合。
+        # 这里用 bakasu -> bakasu-susfs-nmnt 的差异作为 SUSFS 2.4 内核侧补丁；
+        # 排除 fs/nomount（我们自己接 v2.3.1）和 drivers/kernelsu（BakaSU tag 自带）。
+        git clone --filter=blob:none --no-checkout https://github.com/NablaSphere/spes-kernel.git /tmp/spes
+        git -C /tmp/spes fetch --depth 1 origin \
+          bakasu:refs/heads/bakasu \
+          bakasu-susfs-nmnt:refs/heads/bakasu-susfs-nmnt
+        git -C /tmp/spes diff --no-ext-diff bakasu bakasu-susfs-nmnt -- \
+          fs include kernel security block mm \
+          ':(exclude)fs/nomount' > /tmp/susfs240.patch
+        echo "[*] susfs 2.4 patch lines: $(wc -l < /tmp/susfs240.patch)"
         cd ksrc
-        # 来源：9Qie/android_kernel_xiaomi_sm8250 的 "fs: Integrate SuSFS v2.3.0"
-        # 这是 4.19.325 上实测可用的 SUSFS 移植（用户在用的那个 AK3 就是 v2.3.0）
-        patch -p1 --forward -F3 < ../ci/susfs_v230.patch | tail -20
+        patch -p1 --forward -F3 < /tmp/susfs240.patch | tail -40
         for f in fs/susfs.c include/linux/susfs.h include/linux/susfs_def.h; do
-          [ -s "$f" ] || { echo "::error::SUSFS 文件缺失 $f"; exit 1; }
+          [ -s "$f" ] || { echo "::error::SUSFS 2.4 文件缺失 $f"; exit 1; }
         done
-        grep -m1 '^#define SUSFS_VERSION' include/linux/susfs.h
-        # 补丁只能落在干净的 fs/* 上，出现 .rej 就必须停下
+        grep -m1 'SUSFS_VERSION' include/linux/susfs.h
+        grep -q 'CMD_SUSFS_SET_PRIORITY_UID_FILTER' include/linux/susfs_def.h || {
+          echo "::error::SUSFS 2.4 补丁缺少 CMD_SUSFS_SET_PRIORITY_UID_FILTER"; exit 1; }
         if find . -name '*.rej' | grep -q .; then
-          echo "::error::SUSFS 补丁有 rej 块"
+          echo "::error::SUSFS 2.4 补丁有 rej 块"
           find . -name '*.rej' -exec cat {} \;
           exit 1
         fi
@@ -171,24 +190,18 @@ jobs:
           exit 1
         fi
 
-    - name: Integrate latest BakaSU
+    - name: Integrate BakaSU (pinned ref)
       run: |
         cd ksrc
         curl -LSs --retry 3 -o /tmp/ksu-setup.sh https://raw.githubusercontent.com/Baka-SU/BakaSU/main/kernel/setup.sh
-        sh /tmp/ksu-setup.sh
+        sh /tmp/ksu-setup.sh "${{ inputs.bakasu_ref }}"
         echo "[*] BakaSU commit: $(git -C KernelSU log -1 --format='%h %ad %s' --date=short)"
-        echo "[*] BakaSU commits: $(git -C KernelSU rev-list --count HEAD)"
+        echo "[*] BakaSU describe: $(git -C KernelSU describe --tags --always 2>/dev/null || true)"
         git -c user.email=ci@local -c user.name=ci add -A
-        git -c user.email=ci@local -c user.name=ci commit -q -m "integrate BakaSU $(git -C KernelSU rev-parse --short HEAD) + SUSFS v2.3.0 + NoMount" || true
+        git -c user.email=ci@local -c user.name=ci commit -q -m "integrate BakaSU ${{ inputs.bakasu_ref }} + SUSFS v2.4.0 + NoMount" || true
 
-    - name: Patch BakaSU SUSFS inline hooks
-      run: |
-        # KSU_SUSFS 模式下 BakaSU 用 inline hook，tools/inline_hook_check.mk 会检查
-        # 8 处 ksu_handle_* 调用点，缺一个就 Stop。这里按已验证的组合注入。
-        python3 ci/patch_susfs_hooks.py ksrc
-        cd ksrc
-        git -c user.email=ci@local -c user.name=ci add -A
-        git -c user.email=ci@local -c user.name=ci commit -q -m "add BakaSU SUSFS inline hooks" || true
+    # SUSFS 2.4 的差异补丁已经包含 fs/namei.c / fs/open.c / fs/exec.c / kernel 等
+    # 全部 kernel 侧 hook 注入，旧的 ci/patch_susfs_hooks.py 不再执行，避免重复打点。
 
     - name: Enable full-range DC dimming
       run: |
@@ -240,6 +253,8 @@ jobs:
           -e KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
           -e KSU_SUSFS_OPEN_REDIRECT \
           -e KSU_SUSFS_SUS_MAP \
+          -e KSU_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS \
+          -e KSU_SUSFS_ENABLE_AVC_LOG_SPOOFING \
           -e NOMOUNT \
           -e KEYS \
           -e KALLSYMS_ALL
@@ -250,7 +265,9 @@ jobs:
         for s in CONFIG_KSU CONFIG_KSU_SUSFS CONFIG_KSU_SUSFS_SUS_PATH CONFIG_KSU_SUSFS_SUS_MOUNT \
                  CONFIG_KSU_SUSFS_SUS_KSTAT CONFIG_KSU_SUSFS_SPOOF_UNAME CONFIG_KSU_SUSFS_ENABLE_LOG \
                  CONFIG_KSU_SUSFS_HIDE_KSU_SUSFS_SYMBOLS CONFIG_KSU_SUSFS_SPOOF_CMDLINE_OR_BOOTCONFIG \
-                 CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP CONFIG_NOMOUNT CONFIG_KEYS \
+                 CONFIG_KSU_SUSFS_OPEN_REDIRECT CONFIG_KSU_SUSFS_SUS_MAP \
+                 CONFIG_KSU_SUSFS_HIDE_SUS_MNTS_FOR_NON_SU_PROCS CONFIG_KSU_SUSFS_ENABLE_AVC_LOG_SPOOFING \
+                 CONFIG_NOMOUNT CONFIG_KEYS \
                  CONFIG_MACH_XIAOMI_CAS CONFIG_BACKLIGHT_KTZ8866 CONFIG_BACKLIGHT_DUALKTZ8866 \
                  CONFIG_MOTOR_DRV8846 CONFIG_HALL_AKM09970 CONFIG_LEDS_AW2015 CONFIG_PS5169 \
                  CONFIG_CHARGER_BQ25790 CONFIG_FUEL_GAUGE_BQ28Z610 CONFIG_CP_MAX77932 \
@@ -314,7 +331,7 @@ jobs:
         curl -fL --retry 3 --max-time 600 -o /tmp/ak3.zip "${AK3_TEMPLATE_URL}"
         rm -rf ak3 && mkdir -p ak3 && unzip -q /tmp/ak3.zip -d ak3
         cp out/arch/arm64/boot/Image ak3/kernels/Image
-        sed -i "s|^kernel.string=.*|kernel.string=BakaSU cas ${REL} + SUSFS v2.3.0 + NoMount v2.3.1 (CloverProject base)|" ak3/anykernel.sh
+        sed -i "s|^kernel.string=.*|kernel.string=BakaSU cas ${REL} + SUSFS v2.4.0 + NoMount v2.3.1 (CloverProject base)|" ak3/anykernel.sh
 
         ZIP="AnyKernel3_BakaSU_${CODE}_SUSFS_${REL}_NoMount.zip"
         ( cd ak3 && zip -r9 "../${ZIP}" . > /dev/null )
@@ -340,8 +357,8 @@ jobs:
         REL="${{ steps.pack.outputs.rel }}"
         CODE="${{ steps.pack.outputs.code }}"
         NM="${{ steps.pack.outputs.nomount }}"
-        NOTES=$(printf 'AnyKernel3 刷机包（BakaSU %s + SUSFS v2.3.0 + NoMount v2.3.1，SUSFS Inline Hook 模式）。\n\n- 基座：Rve27/android_kernel_xiaomi_sm8250 @ %s（%s）\n- 配置：vendor/kona-perf_defconfig + vendor/xiaomi/sm8250-common.config + vendor/xiaomi/cas.config\n- 目标：小米 10 至尊纪念版（cas），含 KTZ8866 双路背光 / DC 调光\n- SUSFS：v2.3.0（sus_path / sus_mount / sus_kstat / spoof_uname / open_redirect / sus_map 全开）\n- NoMount：v2.3.1（%s），fs/nomount，CONFIG_NOMOUNT=y / CONFIG_KEYS=y，nomount.o 校验通过\n- 编译：AOSP clang %s\n- 构建提交：%s\n' \
-          "${CODE}" "${{ inputs.branch }}" "${REL}" "${NM}" "${{ inputs.clang }}" "${GITHUB_SHA}")
+        NOTES=$(printf 'AnyKernel3 刷机包（BakaSU %s + SUSFS v2.4.0 + NoMount v2.3.1，SUSFS Inline Hook 模式）。\n\n- 基座：Rve27/android_kernel_xiaomi_sm8250 @ %s（%s）\n- BakaSU：%s\n- 配置：vendor/kona-perf_defconfig + vendor/xiaomi/sm8250-common.config + vendor/xiaomi/cas.config\n- 目标：小米 10 至尊纪念版（cas），含 KTZ8866 双路背光 / DC 调光\n- SUSFS：v2.4.0（来自 NablaSphere/spes-kernel 4.19 回移；sus_path / sus_mount / sus_kstat / spoof_uname / open_redirect / sus_map / avc_log_spoofing / hide_sus_mnts 全开）\n- NoMount：v2.3.1（%s），fs/nomount，CONFIG_NOMOUNT=y / CONFIG_KEYS=y，nomount.o 校验通过\n- 编译：AOSP clang %s\n- 构建提交：%s\n' \
+          "${CODE}" "${{ inputs.branch }}" "${REL}" "${{ inputs.bakasu_ref }}" "${NM}" "${{ inputs.clang }}" "${GITHUB_SHA}")
         if gh release view "${REL}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
           gh release upload "${REL}" "ksrc/${ZIP}" --repo "${GITHUB_REPOSITORY}" --clobber
           gh release edit "${REL}" --repo "${GITHUB_REPOSITORY}" --notes "${NOTES}"
