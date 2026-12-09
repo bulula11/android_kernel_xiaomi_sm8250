@@ -378,7 +378,7 @@ jobs:
         CODE="${{ steps.pack.outputs.code }}"
         NM="${{ steps.pack.outputs.nomount }}"
         NOTES=$(printf 'AnyKernel3 刷机包（BakaSU %s + SUSFS v2.3.0 + NoMount v2.3.1 + KPM）。\n\n- 基座：Rve27/android_kernel_xiaomi_sm8250 @ %s（%s）\n- BakaSU：%s（固定兼容 2.3.0 的提交，版本码 %s）\n- 配置：vendor/kona-perf_defconfig + vendor/xiaomi/sm8250-common.config + vendor/xiaomi/cas.config\n- 目标：小米 10 至尊纪念版（cas），含 KTZ8866 双路背光 / 全亮度 DC 调光\n- SUSFS：v2.3.0 原生补丁（sus_path / sus_mount / sus_kstat / spoof_uname / open_redirect / sus_map 全开）\n- NoMount：v2.3.1（%s），fs/nomount，CONFIG_NOMOUNT=y / CONFIG_KEYS=y\n- KPM：KPatch-Next %s 的 kpimg 已静态注入内核镜像（CONFIG_KALLSYMS_ALL=y），模块用管理器加载 .kpm\n- 编译：AOSP clang %s\n- 构建提交：%s\n' \
-          "${CODE}" "${{ inputs.branch }}" "${REL}" "${{ inputs.bakasu_ref }}" "${CODE}" "${NM}" "${{ inputs.kp_tag }}" "${{ inputs.clang }}" "${GITHUB_SHA}"
+          "${CODE}" "${{ inputs.branch }}" "${REL}" "${{ inputs.bakasu_ref }}" "${CODE}" "${NM}" "${{ inputs.kp_tag }}" "${{ inputs.clang }}" "${GITHUB_SHA}")
         if gh release view "${REL}" --repo "${GITHUB_REPOSITORY}" > /dev/null 2>&1; then
           gh release upload "${REL}" "ksrc/${ZIP}" --repo "${GITHUB_REPOSITORY}" --clobber
           gh release edit "${REL}" --repo "${GITHUB_REPOSITORY}" --notes "${NOTES}"
