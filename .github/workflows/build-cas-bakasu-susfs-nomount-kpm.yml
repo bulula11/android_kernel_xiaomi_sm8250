@@ -141,9 +141,25 @@ jobs:
         cp -f /tmp/susfs240/fs/susfs.c fs/susfs.c
         cp -f /tmp/susfs240/include/linux/susfs.h include/linux/susfs.h
         cp -f /tmp/susfs240/include/linux/susfs_def.h include/linux/susfs_def.h
-        # cas 树（cip135）的 kernel_read 是新版 4 参数签名；spes cip137 的 susfs.c
+        # cas 树（cip136）的 kernel_read 是新版 4 参数签名；spes cip137 的 susfs.c
         # 默认走老版 3 参数分支，需要显式打开这个开关，否则 fs/susfs.c 报参数类型错。
         sed -i '1i #define SUSFS_KERNEL_READ_NEW' fs/susfs.c
+
+        # v2.3 基线的 readdir.c 用的是 susfs_get_data_path 那一套，v2.4 的 susfs.c
+        # 不再提供该符号 —— 链接期就是 undefined symbol: susfs_get_data_path。
+        # 同时 v2.4 的 susfs.c 需要 statfs_by_dentry_wrapper / calculate_f_flags_wrapper，
+        # 这两个只在 v2.4 的 fs/statfs.c 里定义。
+        # cas 树的这两个文件与 spes 基线逐字节相同，直接整份换成 v2.4 版本。
+        cp -f /tmp/susfs240/fs/readdir.c fs/readdir.c
+        cp -f /tmp/susfs240/fs/statfs.c fs/statfs.c
+        grep -q 'susfs_is_inode_sus_path' fs/readdir.c || { echo "::error::readdir.c 未带 v2.4 sus_path 钩子"; exit 1; }
+        grep -q 'statfs_by_dentry_wrapper' fs/statfs.c || { echo "::error::statfs.c 缺 statfs_by_dentry_wrapper"; exit 1; }
+        grep -q 'calculate_f_flags_wrapper' fs/statfs.c || { echo "::error::statfs.c 缺 calculate_f_flags_wrapper"; exit 1; }
+        if grep -q 'susfs_get_data_path' fs/readdir.c; then
+          echo "::error::readdir.c 仍残留 v2.3 的 susfs_get_data_path 调用"
+          exit 1
+        fi
+
         grep -m1 'SUSFS_VERSION' include/linux/susfs.h
         grep -q 'CMD_SUSFS_SET_PRIORITY_UID_FILTER' include/linux/susfs_def.h || {
           echo "::error::susfs_def.h 缺少 CMD_SUSFS_SET_PRIORITY_UID_FILTER"; exit 1; }
