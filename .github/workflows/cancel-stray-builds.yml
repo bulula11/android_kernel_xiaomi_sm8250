@@ -1,0 +1,39 @@
+name: Cancel stray AOSP build runs (one-shot)
+
+# 只取消 build.yml（Build AOSP_cas_ReSukiSU-SuSFS）的所有未完成 run。
+# 不触碰 build-clover-susfs-nomount.yml 的正在构建的 run。
+on:
+  push:
+    branches:
+      - bakasu-cas
+    paths:
+      - '.github/workflows/cancel-stray-builds.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  cancel:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cancel all active build.yml runs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          echo "--- before ---"
+          gh run list --workflow build.yml --limit 30 \
+            --json databaseId,status,conclusion,displayTitle
+          IDS=$(gh run list --workflow build.yml --limit 30 \
+            --json databaseId,status \
+            --jq '.[] | select(.status != "completed") | .databaseId')
+          for id in $IDS; do
+            echo "::notice::cancelling build.yml run $id"
+            gh run cancel "$id" || echo "::warning::cancel $id failed"
+          done
+          sleep 6
+          echo "--- after ---"
+          gh run list --workflow build.yml --limit 30 \
+            --json databaseId,status,conclusion,displayTitle
