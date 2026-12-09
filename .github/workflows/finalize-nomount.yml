@@ -16,6 +16,10 @@ jobs:
     if: github.actor != 'github-actions[bot]'
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
       - name: Dispatch build on lineage-23.2
         env:
           GH_TOKEN: ${{ github.token }}
