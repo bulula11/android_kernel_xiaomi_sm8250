@@ -2,12 +2,8 @@ name: Build AOSP_cas_ReSukiSU-SuSFS
 
 # 只构建一个目标：AOSP + cas + KSU(BakaSU) + SuSFS
 on:
+  # 只手动触发：仓库任何 push 都会白跑一次全量编译（还会因为环境问题失败），太吵
   workflow_dispatch:
-  push:
-    branches:
-      - bakasu-cas
-    paths-ignore:
-      - '**/*.md'
 
 permissions:
   contents: write # 发布 Release、把刷机包作为附件上传需要写权限
