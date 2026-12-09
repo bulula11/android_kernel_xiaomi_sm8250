@@ -1,0 +1,51 @@
+name: Finalize NoMount build (one-shot)
+
+on:
+  push:
+    branches:
+      - bakasu-cas
+    paths:
+      - '.github/workflows/finalize-nomount.yml'
+
+permissions:
+  contents: write
+  actions: write
+
+jobs:
+  finalize:
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Cancel stray builds, remove diag release, dispatch lineage-23.2
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          echo "=== cancel active build.yml runs ==="
+          IDS=$(gh run list --workflow build.yml --limit 30 --json databaseId,status \
+            --jq '.[] | select(.status != "completed") | .databaseId' || true)
+          for id in $IDS; do
+            echo "cancel $id"
+            gh run cancel "$id" || echo "warn: cancel $id failed"
+          done
+
+          echo "=== remove diagnostic release ==="
+          gh release delete diag-nomount-20261209 --repo "$GITHUB_REPOSITORY" --yes >/dev/null 2>&1 || true
+
+          echo "=== dispatch NoMount build on lineage-23.2 ==="
+          gh workflow run build-clover-susfs-nomount.yml --ref bakasu-cas \
+            -f branch=lineage-23.2 \
+            -f clang=clang-r574158 \
+            -f nomount_ref=v2.3.1
+          sleep 8
+          gh run list --workflow build-clover-susfs-nomount.yml --limit 3 \
+            --json databaseId,status,event,createdAt
+
+          echo "=== self-delete via contents API ==="
+          SHA=$(gh api "repos/$GITHUB_REPOSITORY/contents/.github/workflows/finalize-nomount.yml" --jq .sha || true)
+          if [ -n "${SHA:-}" ]; then
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/contents/.github/workflows/finalize-nomount.yml" \
+              -f message='Remove one-shot finalize workflow' \
+              -f sha="$SHA" \
+              -f branch=bakasu-cas || echo "warn: self-delete failed"
+          fi
