@@ -1,0 +1,33 @@
+name: Extract SUSFS 2.4 patch failure log (one-shot)
+
+on:
+  push:
+    branches:
+      - bakasu-cas
+    paths:
+      - '.github/workflows/diag-nomount-errors.yml'
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  diag:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Publish failed patch step log
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          gh run view 48225772768 --repo "$GITHUB_REPOSITORY" --log-failed > /tmp/notes.txt 2>&1 || true
+          wc -l /tmp/notes.txt
+          gh release delete diag-susfs240-20261209 --repo "$GITHUB_REPOSITORY" --yes >/dev/null 2>&1 || true
+          gh release create diag-susfs240-20261209 \
+            --repo "$GITHUB_REPOSITORY" \
+            --title "diag: SUSFS 2.4 patch step failure" \
+            --notes-file /tmp/notes.txt \
+            --target bakasu-cas
