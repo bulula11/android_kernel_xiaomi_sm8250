@@ -1,4 +1,4 @@
-name: Extract build failure log (one-shot)
+name: Dispatch SUSFS 2.4 rebuild (one-shot)
 
 on:
   push:
@@ -9,31 +9,25 @@ on:
 
 permissions:
   contents: write
-  actions: read
+  actions: write
 
 jobs:
-  diag:
+  dispatch:
     runs-on: ubuntu-latest
     steps:
-      - name: Publish failed build log excerpt
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+      - name: Dispatch build on lineage-23.2
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          set -uo pipefail
-          gh run download 48226907287 --repo "$GITHUB_REPOSITORY" \
-            --name build-log-susfs-nomount-lineage-23.2 --dir /tmp/dl || true
-          LOG=$(find /tmp/dl -type f -name 'build.log' | head -1)
-          {
-            echo "LOG=$LOG"
-            echo "=== errors ==="
-            grep -n -E 'error:|fatal error|Error [0-9]|undefined reference|No such file or directory|recipe for target|Killed|No space left' "$LOG" | head -80 || true
-            echo "=== last 30 ==="
-            tail -30 "$LOG" || true
-          } > /tmp/notes.txt
-          wc -l /tmp/notes.txt
-          gh release delete diag-build240-20261209 --repo "$GITHUB_REPOSITORY" --yes >/dev/null 2>&1 || true
-          gh release create diag-build240-20261209 \
-            --repo "$GITHUB_REPOSITORY" \
-            --title "diag: SUSFS 2.4 hybrid build failure" \
-            --notes-file /tmp/notes.txt \
-            --target bakasu-cas
+          set -euo pipefail
+          gh workflow run build-clover-susfs-nomount.yml --ref bakasu-cas \
+            -f branch=lineage-23.2 \
+            -f clang=clang-r574158 \
+            -f nomount_ref=v2.3.1 \
+            -f bakasu_ref=v4.2.0-rc3
+          sleep 8
+          gh run list --workflow build-clover-susfs-nomount.yml --limit 3 \
+            --json databaseId,status,event,createdAt

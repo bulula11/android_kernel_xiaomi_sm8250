@@ -134,6 +134,9 @@ jobs:
         cp -f /tmp/susfs240/fs/susfs.c fs/susfs.c
         cp -f /tmp/susfs240/include/linux/susfs.h include/linux/susfs.h
         cp -f /tmp/susfs240/include/linux/susfs_def.h include/linux/susfs_def.h
+        # cas 树（cip135）的 kernel_read 是新版 4 参数签名；spes cip137 的 susfs.c
+        # 默认走老版 3 参数分支，需要显式打开这个开关，否则 fs/susfs.c:43 报参数类型错。
+        sed -i '1i #define SUSFS_KERNEL_READ_NEW' fs/susfs.c
         grep -m1 'SUSFS_VERSION' include/linux/susfs.h
         grep -q 'CMD_SUSFS_SET_PRIORITY_UID_FILTER' include/linux/susfs_def.h || {
           echo "::error::susfs_def.h 缺少 CMD_SUSFS_SET_PRIORITY_UID_FILTER"; exit 1; }
